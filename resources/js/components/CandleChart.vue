@@ -7,6 +7,7 @@ const props = defineProps({
     contract: { type: Object, default: null },
     source: { type: String, required: true },
     candles: { type: Array, required: true },
+    continuous: Boolean,
     fills: { type: Array, required: true },
     orders: { type: Array, required: true },
     positions: { type: Array, required: true },
@@ -17,6 +18,7 @@ const props = defineProps({
     hasOlder: Boolean,
     reachedStart: Boolean,
     error: Boolean,
+    reloadRequired: Boolean,
     amendment: { type: Object, default: null },
 });
 const interval = defineModel('interval', { type: String, required: true });
@@ -35,7 +37,7 @@ const host = ref(null);
 const inspectedTime = ref(null);
 const logicalRange = shallowRef(null);
 const visibleRange = shallowRef(null);
-const geometry = shallowRef({ width: 0, height: 0, orders: [], fills: [], preview: null });
+const geometry = shallowRef({ width: 0, height: 0, orders: [], fills: [], rollovers: [], preview: null });
 const priceSelection = ref(null);
 const touchSelection = ref(false);
 const orderMenu = ref(null);
@@ -53,8 +55,22 @@ let renderedInterval;
 
 const isCalendar = computed(() => interval.value === '1d' || interval.value === '1w');
 const replay = computed(() => props.source === 'replay');
+const continuousHistory = computed(() => props.source === 'taifex' && props.continuous);
 const latestCandle = computed(() => props.candles.at(-1));
 const inspectedCandle = computed(() => props.candles.find(({ time }) => time === inspectedTime.value) ?? latestCandle.value);
+const inspectedContracts = computed(() => inspectedCandle.value?.source_contract_ids
+    ?.map((id) => id.replace('-', ' ')).join(' → '));
+const rolloverTimes = computed(() => {
+    if (!continuousHistory.value) return [];
+
+    const times = [];
+    let previousContract;
+    for (const { time, source_contract_ids: ids = [] } of props.candles) {
+        if (ids.length > 1 || (previousContract && ids[0] && previousContract !== ids[0])) times.push(time);
+        previousContract = ids.at(-1);
+    }
+    return times;
+});
 const inspectedFill = computed(() => props.fills.find(({ id }) => id === inspectedFillId.value));
 const preview = computed(() => drag.value?.moved ? drag.value : props.amendment);
 const canPrice = computed(() => replay.value && !props.blocked && (props.candles.length > 0 || props.fills.length > 0));
@@ -185,7 +201,11 @@ function readGeometry() {
         occupied.set(key, count + 1);
         return [{ ...fill, x: Math.max(8, Math.min(width - 8, x + count * 19)), y }];
     });
-    geometry.value = { width, height, orders, fills, preview: preview.value ? yAt(preview.value.price) : null };
+    const rollovers = rolloverTimes.value.flatMap((time) => {
+        const x = scale.timeToCoordinate(time);
+        return x == null || x < 0 || x >= width ? [] : [{ time, x }];
+    });
+    geometry.value = { width, height, orders, fills, rollovers, preview: preview.value ? yAt(preview.value.price) : null };
 }
 
 function zoom(inward) {
@@ -292,6 +312,7 @@ watch(() => props.orders, () => {
     scheduleGeometry();
 });
 watch(preview, scheduleGeometry);
+watch(rolloverTimes, scheduleGeometry);
 
 onMounted(() => {
     chart = createChart(host.value, {
@@ -323,7 +344,8 @@ onMounted(() => {
     chart.timeScale().subscribeVisibleLogicalRangeChange(recordRange);
     chart.timeScale().subscribeSizeChange(scheduleGeometry);
     chart.subscribeCrosshairMove(({ time }) => { inspectedTime.value = time ?? null; });
-    chart.subscribeClick(({ point }) => {
+    chart.subscribeClick(({ point, time }) => {
+        if (continuousHistory.value) inspectedTime.value = time ?? null;
         if (touchSelection.value && point) selectPrice(point.x, point.y);
     });
     setPlotData();
@@ -346,9 +368,12 @@ onUnmounted(() => {
             </div>
         </div>
 
-        <div v-if="contract?.has_taifex_history" class="chart-options chart-sources" role="group" aria-label="K 線資料來源">
-            <button v-for="(label, value) in chartSources" :key="value" type="button"
-                :aria-pressed="source === value" @click="emit('select-source', value)">{{ label }}</button>
+        <div v-if="contract?.has_taifex_history" class="chart-source-row">
+            <div class="chart-options" role="group" aria-label="K 線資料來源">
+                <button v-for="(label, value) in chartSources" :key="value" type="button"
+                    :aria-pressed="source === value" @click="emit('select-source', value)">{{ label }}</button>
+            </div>
+            <span v-if="continuousHistory" class="chart-continuous" data-testid="chart-continuous">近月連續</span>
         </div>
 
         <div v-if="replay" class="chart-tools" role="group" aria-label="圖上交易">
@@ -375,6 +400,9 @@ onUnmounted(() => {
                 <div><dt>低</dt><dd>{{ formatNumber(inspectedCandle.low) }}</dd></div>
                 <div><dt>收</dt><dd>{{ formatNumber(inspectedCandle.close) }}</dd></div>
                 <div v-if="inspectedCandle.volume != null"><dt>量</dt><dd>{{ formatNumber(inspectedCandle.volume) }} 口</dd></div>
+                <div v-if="continuousHistory && inspectedContracts" data-testid="chart-candle-contracts">
+                    <dt>合約</dt><dd>{{ inspectedContracts }}</dd>
+                </div>
             </dl>
             <div class="chart-plot" data-testid="chart-plot"
                 :data-visible-from="visibleRange?.from" :data-visible-to="visibleRange?.to"
@@ -401,6 +429,12 @@ onUnmounted(() => {
                         :style="{ left: `${fill.x}px`, top: `${fill.y}px` }" @click="inspectedFillId = fill.id">{{ fill.side === 'buy' ? '▲' : '▼' }}</button>
                     <div v-if="preview && geometry.preview != null" class="chart-order-line chart-preview" :style="{ top: `${geometry.preview}px` }">
                         <span>暫定 {{ formatNumber(preview.price) }}</span>
+                    </div>
+                </div>
+                <div v-else-if="continuousHistory" class="chart-overlays" :style="{ width: `${geometry.width}px`, height: `${geometry.height}px` }">
+                    <div v-for="{ time, x } in geometry.rollovers" :key="time" class="chart-rollover" data-testid="chart-rollover"
+                        :data-time="time" :style="{ left: `${x}px` }">
+                        <span :class="{ 'chart-rollover-label-start': x < 22, 'chart-rollover-label-end': x > geometry.width - 22 }">換月</span>
                     </div>
                 </div>
                 <div class="chart-zoom" role="group" aria-label="圖表縮放">
@@ -437,9 +471,10 @@ onUnmounted(() => {
         <div class="chart-footer">
             <div class="chart-history" aria-live="polite">
                 <span v-if="loadingOlder">載入較早的 K 線…</span>
+                <span v-else-if="reloadRequired">歷史 K 線的串接範圍已變更，請重新載入圖表。</span>
                 <span v-else-if="error && candles.length">歷史 K 線暫時無法更新。</span>
                 <span v-else-if="reachedStart">已到歷史起點</span>
-                <button v-if="hasOlder" class="chart-history-button" type="button" :disabled="loadingOlder" @click="emit('older')">載入較早資料</button>
+                <button v-if="hasOlder && !reloadRequired" class="chart-history-button" type="button" :disabled="loadingOlder" @click="emit('older')">載入較早資料</button>
             </div>
             <span class="chart-credit">TradingView Lightweight Charts™ · Copyright (с) 2025 <a href="https://www.tradingview.com/">TradingView, Inc.</a></span>
         </div>

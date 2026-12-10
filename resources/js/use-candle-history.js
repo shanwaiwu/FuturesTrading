@@ -1,11 +1,17 @@
 import { ref, shallowRef, watch } from 'vue';
 
+function sameContractIds(left = [], right = []) {
+    return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
 export function useCandleHistory(api, contract, interval, source) {
     const candles = shallowRef([]);
     const fills = shallowRef([]);
+    const continuous = ref(false);
     const loading = ref(false);
     const loadingOlder = ref(false);
     const error = ref(false);
+    const reloadRequired = ref(false);
     const nextCursor = ref(null);
     const reachedStart = ref(false);
     let active;
@@ -28,7 +34,7 @@ export function useCandleHistory(api, contract, interval, source) {
                 if (previous && previous.asOf > asOf) continue;
                 const changed = !previous || ['open', 'high', 'low', 'close', 'volume'].some(
                     (field) => previous.candle[field] !== candle[field],
-                );
+                ) || !sameContractIds(previous.candle.source_contract_ids, candle.source_contract_ids);
                 state.candles.set(candle.time, { asOf, candle: changed ? candle : previous.candle });
                 candlesChanged ||= changed;
             }
@@ -57,15 +63,26 @@ export function useCandleHistory(api, contract, interval, source) {
         reachedStart.value = !cursor;
     }
 
+    function reportError(state, failure) {
+        if (active !== state) return;
+        error.value = true;
+        if (state.source === 'taifex' && failure?.status === 422) reloadRequired.value = true;
+    }
+
     async function refresh() {
         const state = active;
-        if (!state.contract || state.refreshing) return;
+        if (!state.contract || state.refreshing || reloadRequired.value) return;
         state.refreshing = true;
         loading.value = !state.initialized;
 
         try {
             const head = await page(state);
-            if (!valid(state, head)) return;
+            if (!valid(state, head) || reloadRequired.value) return;
+
+            if (state.candles.size && !sameContractIds(state.contractIds, head.continuous_contract_ids)) {
+                reloadRequired.value = true;
+                return;
+            }
 
             let tail = head;
             const pages = [head];
@@ -75,7 +92,7 @@ export function useCandleHistory(api, contract, interval, source) {
                 || !state.initialized && pages.every((item) => !item.candles.length && !item.fills.length)
             )) {
                 tail = await page(state, tail.next_cursor);
-                if (!valid(state, tail)) return;
+                if (!valid(state, tail) || reloadRequired.value) return;
                 pages.push(tail);
             }
 
@@ -83,9 +100,11 @@ export function useCandleHistory(api, contract, interval, source) {
             if (!state.initialized || state.recentStart == null) setOlderCursor(tail.next_cursor);
             state.initialized = true;
             state.recentStart = head.range_start;
+            state.contractIds = head.continuous_contract_ids;
+            continuous.value = head.continuous === true;
             error.value = false;
-        } catch {
-            if (active === state) error.value = true;
+        } catch (failure) {
+            reportError(state, failure);
         } finally {
             state.refreshing = false;
             if (active === state) loading.value = false;
@@ -95,21 +114,21 @@ export function useCandleHistory(api, contract, interval, source) {
     async function loadOlder() {
         const state = active;
         let cursor = nextCursor.value;
-        if (!cursor || loadingOlder.value) return;
+        if (!cursor || loadingOlder.value || reloadRequired.value) return;
         loadingOlder.value = true;
 
         try {
             let result;
             do {
                 result = await page(state, cursor);
-                if (!valid(state, result)) return;
+                if (!valid(state, result) || reloadRequired.value) return;
                 merge(state, [result]);
                 cursor = result.next_cursor;
                 setOlderCursor(cursor);
             } while (cursor && !result.candles.length && !result.fills.length);
             error.value = false;
-        } catch {
-            if (active === state) error.value = true;
+        } catch (failure) {
+            reportError(state, failure);
         } finally {
             if (active === state) loadingOlder.value = false;
         }
@@ -119,13 +138,15 @@ export function useCandleHistory(api, contract, interval, source) {
         active = { contract: contractId, interval: period, source: channel, candles: new Map(), fills: new Map() };
         candles.value = [];
         fills.value = [];
+        continuous.value = false;
         nextCursor.value = null;
         reachedStart.value = false;
         loadingOlder.value = false;
         loading.value = false;
         error.value = false;
+        reloadRequired.value = false;
         void refresh();
     }, { immediate: true });
 
-    return { candles, fills, loading, loadingOlder, error, nextCursor, reachedStart, refresh, loadOlder };
+    return { candles, fills, continuous, loading, loadingOlder, error, reloadRequired, nextCursor, reachedStart, refresh, loadOlder };
 }

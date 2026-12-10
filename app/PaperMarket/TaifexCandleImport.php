@@ -2,6 +2,7 @@
 
 namespace App\PaperMarket;
 
+use Carbon\CarbonImmutable;
 use DateTimeImmutable;
 use DateTimeZone;
 use DomainException;
@@ -33,6 +34,14 @@ class TaifexCandleImport
                 if (!DB::table('paper_contracts')->exists()) {
                     $this->fixtures->load();
                 }
+
+                $historyContracts = array_map(function (array $contract) {
+                    $contract['listed_at'] = CarbonImmutable::parse($contract['listed_at'], Market::TIMEZONE)->timestamp;
+                    $contract['expires_at'] = CarbonImmutable::parse($contract['expires_at'], Market::TIMEZONE)->timestamp;
+
+                    return $contract;
+                }, MarketFixtures::taifexHistoryContracts());
+                DB::table('paper_contracts')->upsert($historyContracts, ['id']);
 
                 $contracts = DB::table('paper_contracts')->pluck('id')->flip()->all();
                 $count = 0;

@@ -220,7 +220,23 @@
     color: var(--ink);
 }
 
-.chart-sources { width: fit-content; margin-block: 0.55rem; }
+.chart-source-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-block: 0.55rem;
+}
+
+.chart-continuous {
+    padding: 0.24rem 0.48rem;
+    border: 1px solid #445978;
+    border-radius: 0.35rem;
+    background: #22314a;
+    color: var(--accent);
+    font-size: 0.73rem;
+    white-space: nowrap;
+}
 
 .chart-frame {
     overflow: clip;
@@ -258,6 +274,29 @@
 
 .chart-overlays { position: absolute; z-index: 1; inset: 0 auto auto 0; pointer-events: none; }
 .chart-overlays button { pointer-events: auto; }
+
+.chart-rollover {
+    position: absolute;
+    inset-block: 0;
+    border-inline-start: 1px dashed var(--accent);
+}
+
+.chart-rollover > span {
+    position: absolute;
+    top: 0.4rem;
+    left: 0;
+    padding: 0.14rem 0.36rem;
+    transform: translateX(-50%);
+    border: 1px solid #445978;
+    border-radius: 0.28rem;
+    background: #22314a;
+    color: var(--accent);
+    font-size: 0.71rem;
+    white-space: nowrap;
+}
+
+.chart-rollover > .chart-rollover-label-start { transform: none; }
+.chart-rollover > .chart-rollover-label-end { transform: translateX(-100%); }
 
 .chart-order-line {
     --line-color: var(--secondary);

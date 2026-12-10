@@ -22,6 +22,7 @@ class Market
     public function contracts(CarbonImmutable $now): Collection
     {
         return Contract::query()
+            ->whereKeyNot(Contract::historyOnlyIds())
             ->where('listed_at', '<=', $now->getTimestamp())
             ->where('expires_at', '>', $now->getTimestamp())
             ->orderBy('expiry_month')

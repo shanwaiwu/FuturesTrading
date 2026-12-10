@@ -7,6 +7,11 @@ use Illuminate\Support\Facades\DB;
 
 class MarketFixtures
 {
+    public static function taifexHistoryContracts(): array
+    {
+        return require database_path('fixtures/taifex-history-contracts.php');
+    }
+
     public function load(): void
     {
         [$contracts, $sessions] = $this->data();

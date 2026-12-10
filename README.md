@@ -36,7 +36,11 @@ php artisan migrate
 php artisan paper:import-taifex path/to/candles.zip
 ```
 
-選擇已匯入的契約月份後，圖表預設顯示「期交所歷史」。可切換到「模擬重播」使用圖上委託操作。匯入資料保存在 SQLite 的 `paper_taifex_candles` 表，同一契約、週期和時間的 K 棒可重複匯入更新。
+匯入器會先登錄 [`taifex-history-contracts.php`](database/fixtures/taifex-history-contracts.php) 的歷史契約，目前包含 `TX-2026-11`（臺灣時間 2026-11-18 13:30 到期）。將含前月合約的同格式 ZIP 路徑代入上方指令即可匯入，也可以分次匯入不同月份。同一契約、週期和時間的 K 棒可重複匯入更新，未登錄的契約會使整份 ZIP 匯入失敗。
+
+期交所提供最近 30 個交易日的逐筆成交資料，下載範圍會隨交易日往後移。請及早下載所需日期並保存整理好的 K 線 ZIP。 [期交所逐筆成交資料下載](https://www.taifex.com.tw/cht/3/dlFutPrevious30DaysSalesData)
+
+選擇已匯入的契約月份後，圖表預設顯示「期交所歷史」。近月合約有前月資料時會顯示「近月連續」，以前月到期交易日為界串接。已到期的月份可從契約選單單獨查看。可交易的月份可切換到「模擬重播」使用圖上委託操作。匯入資料保存在 SQLite 的 `paper_taifex_candles` 表。
 
 ## 測試
 

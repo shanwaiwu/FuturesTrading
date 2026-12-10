@@ -25,6 +25,7 @@ const rosterTime = ref(null);
 const selectedContract = ref('');
 const interval = ref('1m');
 const preferredChartSource = ref('taifex');
+const historicalChartSource = ref('taifex');
 const market = ref(null);
 const marketError = ref(false);
 const account = ref(null);
@@ -61,9 +62,16 @@ const selectableContracts = computed(() => [
 ]);
 const chartContract = computed(() => selectableContracts.value.find(({ id }) => id === selectedContract.value)
     ?? market.value?.contract);
-const chartSource = computed(() => chartContract.value?.has_taifex_history ? preferredChartSource.value : 'replay');
+const chartSource = computed(() => {
+    if (!chartContract.value?.has_taifex_history) return 'replay';
+
+    return chartContract.value.history_only ? historicalChartSource.value : preferredChartSource.value;
+});
 const replayChart = computed(() => chartSource.value === 'replay');
-const { candles, fills, loading, loadingOlder, error: chartError, nextCursor, reachedStart, refresh: refreshChart, loadOlder } = useCandleHistory(api, selectedContract, interval, chartSource);
+const {
+    candles, fills, continuous, loading, loadingOlder, error: chartError, reloadRequired,
+    nextCursor, reachedStart, refresh: refreshChart, loadOlder,
+} = useCandleHistory(api, selectedContract, interval, chartSource);
 const currentSession = computed(() => market.value ? market.value.session : session.value);
 const chartFills = computed(() => replayChart.value ? fills.value : []);
 const chartOrders = computed(() => !replayChart.value ? [] : (account.value?.orders ?? []).filter((order) =>
@@ -153,6 +161,7 @@ async function refreshAccount(force = false) {
 
 function selectContract(id) {
     quoteGeneration++;
+    historicalChartSource.value = 'taifex';
     selectedContract.value = id;
     needsContractSelection.value = !id;
     market.value = null;
@@ -160,6 +169,14 @@ function selectContract(id) {
     draft.value = newDraft();
     formError.value = '';
     return refreshMarket();
+}
+
+function selectChartSource(source) {
+    if (chartContract.value?.history_only) {
+        historicalChartSource.value = source;
+    } else {
+        preferredChartSource.value = source;
+    }
 }
 
 function refresh() {
@@ -391,6 +408,7 @@ function confirmAmend() {
                     :contract="chartContract"
                     :source="chartSource"
                     :candles="candles"
+                    :continuous="continuous"
                     :fills="chartFills"
                     :orders="chartOrders"
                     :positions="chartPositions"
@@ -401,8 +419,9 @@ function confirmAmend() {
                     :has-older="Boolean(nextCursor)"
                     :reached-start="reachedStart"
                     :error="chartError"
+                    :reload-required="reloadRequired"
                     :amendment="replayChart ? amendment : null"
-                    @select-source="preferredChartSource = $event"
+                    @select-source="selectChartSource"
                     @older="loadOlder"
                     @order="startChartOrder"
                     @close-position="startClosePosition"
