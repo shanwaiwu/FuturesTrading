@@ -80,6 +80,8 @@ class Candles
             'source' => 'replay',
             'contract_id' => $contract->id,
             'interval' => $interval->value,
+            'continuous' => false,
+            'continuous_contract_ids' => [],
             'server_time' => $now->setTimezone(Market::TIMEZONE)->toIso8601String(),
             'range_start' => match ($interval) {
                 CandleInterval::Day, CandleInterval::Week => $from->timestamp,

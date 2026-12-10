@@ -18,6 +18,11 @@ class Contract extends Model
 
     protected $hidden = ['source_connected'];
 
+    public static function historyOnlyIds(): array
+    {
+        return array_column(MarketFixtures::taifexHistoryContracts(), 'id');
+    }
+
     protected function casts(): array
     {
         return [

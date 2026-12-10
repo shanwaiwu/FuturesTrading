@@ -39,6 +39,8 @@ class Trading
 
             if ($now->gte($contract->expires_at)) {
                 $error = '契約已到期，請重新選擇可交易月份。';
+            } elseif (in_array($contract->id, Contract::historyOnlyIds(), true)) {
+                $error = '契約僅供查閱歷史 K 線，請重新選擇可交易月份。';
             } elseif ($now->lt($contract->listed_at)) {
                 $error = '契約尚未掛牌，請重新選擇可交易月份。';
             } elseif ($session === null) {

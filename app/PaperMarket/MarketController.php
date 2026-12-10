@@ -24,7 +24,7 @@ class MarketController
         }
 
         $cursor = $request->query('cursor');
-        if ($cursor !== null && (!is_string($cursor) || strlen($cursor) > 1024)) {
+        if ($cursor !== null && (!is_string($cursor) || ($source === 'replay' && strlen($cursor) > 1024))) {
             throw ValidationException::withMessages(['cursor' => '歷史游標無效，請重新載入圖表。']);
         }
 

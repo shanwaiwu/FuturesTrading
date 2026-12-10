@@ -108,7 +108,13 @@ const test = base.extend({
                 });
             }
 
-            await use({ url, replay, importTaifex });
+            function importContinuousTaifex() {
+                const archive = join(directory, 'continuous-taifex.zip');
+                execFileSync('php', ['tests/Support/taifex-candle-archive.php', archive]);
+                artisan(['paper:import-taifex', archive]);
+            }
+
+            await use({ url, replay, importTaifex, importContinuousTaifex });
         } finally {
             if (server?.pid && server.exitCode === null && server.signalCode === null) {
                 const exited = once(server, 'exit');
@@ -458,6 +464,106 @@ test('桌面與手機預設顯示已匯入的期交所 K 線，並可切換模�
     await desktop.getByLabel('契約月份').selectOption('TX-2026-12');
     await expect(chart(desktop).getByRole('button', { name: '期交所歷史', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(desktop.getByTestId('chart-ohlc')).toContainText('38,633');
+});
+
+test('桌面與手機向左載入近月連續 K 線並查看換月合約', async ({ device, terminal }) => {
+    terminal.importContinuousTaifex();
+    const desktop = await device({ viewport: { width: 1440, height: 900 } });
+    const phone = await device(mobileOptions);
+
+    for (const page of [desktop, phone]) {
+        await login(page, terminal.url);
+        const panel = chart(page);
+        const button = (name) => panel.getByRole('button', { name, exact: true });
+        const plot = page.getByTestId('chart-plot');
+        const ohlc = page.getByTestId('chart-ohlc');
+        const continuous = panel.getByTestId('chart-continuous');
+        const contracts = ohlc.getByTestId('chart-candle-contracts');
+        const rollover = plot.getByTestId('chart-rollover');
+
+        await expect(button('期交所歷史')).toHaveAttribute('aria-pressed', 'true');
+        await expect(continuous).toHaveText('近月連續');
+        await expect(plot).toHaveAttribute('data-candle-count', '500');
+        await expect(rollover).toHaveCount(0);
+        await button('載入較早資料').click();
+        await expect(plot).toHaveAttribute('data-candle-count', '786');
+        await expect(panel.getByText('已到歷史起點')).toBeVisible();
+
+        const zoomOut = button('縮小圖表');
+        for (let attempt = 0; attempt < 10; attempt++) {
+            const bars = await plot.getAttribute('data-visible-bars');
+            if (Number(bars) >= 410) break;
+            await zoomOut.click();
+            await expect(plot).not.toHaveAttribute('data-visible-bars', bars);
+        }
+        const from = await plotPoint(page, 0.24);
+        const to = await plotPoint(page, 0.72);
+        if (page === phone) {
+            await touchGesture(page, [from], [to]);
+        } else {
+            await page.mouse.move(from.x, from.y);
+            await page.mouse.down();
+            await page.mouse.move(to.x, to.y, { steps: 10 });
+            await page.mouse.up();
+        }
+        await expect(rollover).toHaveAttribute('data-time', String(candleEpoch('2026-11-18T15:00:00')));
+        await expect(rollover.getByText('換月')).toBeVisible();
+        const left = await rollover.evaluate((line) => line.style.left);
+        await zoomOut.click();
+        await expect.poll(() => rollover.evaluate((line) => line.style.left)).not.toBe(left);
+
+        await button('日線').click();
+        await expect(rollover).toHaveAttribute('data-time', String(candleEpoch('2026-11-19T00:00:00')));
+        await plot.scrollIntoViewIfNeeded();
+        const line = await rollover.boundingBox();
+        const pane = await rollover.locator('..').boundingBox();
+        const barWidth = pane.width / Number(await plot.getAttribute('data-visible-bars'));
+        const x = Math.round(line.x - barWidth);
+        const y = Math.round(pane.y + pane.height / 2);
+        if (page === phone) {
+            await page.touchscreen.tap(x, y);
+        } else {
+            await page.mouse.move(x, y);
+        }
+        await expect(ohlc).toHaveAttribute('data-time', String(candleEpoch('2026-11-18T00:00:00')));
+        await expect(contracts.locator('dt')).toHaveText('合約');
+        await expect(contracts.locator('dd')).toHaveText('TX 2026-11');
+
+        await button('週線').click();
+        await expect(rollover).toHaveAttribute('data-time', String(candleEpoch('2026-11-16T00:00:00')));
+        await expect(ohlc).toHaveAttribute('data-time', String(candleEpoch('2026-11-16T00:00:00')));
+        await expect(contracts.locator('dd')).toHaveText('TX 2026-11 → TX 2026-12');
+
+        const month = page.getByLabel('契約月份');
+        await month.selectOption('TX-2027-01');
+        await expect(ohlc).toHaveAttribute('data-time', String(candleEpoch('2026-12-07T00:00:00')));
+        await expect(button('期交所歷史')).toHaveAttribute('aria-pressed', 'true');
+        await expect(continuous).toHaveCount(0);
+        await expect(rollover).toHaveCount(0);
+        await expect(contracts).toHaveCount(0);
+
+        await month.selectOption('TX-2026-12');
+        await expect(continuous).toBeVisible();
+        await button('模擬重播').click();
+        await expect(button('模擬重播')).toHaveAttribute('aria-pressed', 'true');
+        await expect(button('圖上買進')).toBeEnabled();
+        await expect(continuous).toHaveCount(0);
+        await expect(rollover).toHaveCount(0);
+        await expect(contracts).toHaveCount(0);
+
+        await month.selectOption('TX-2026-11');
+        await expect(button('期交所歷史')).toHaveAttribute('aria-pressed', 'true');
+        await expect(ohlc).toHaveAttribute('data-time', String(candleEpoch('2026-11-16T00:00:00')));
+        await expect(continuous).toHaveCount(0);
+        await expect(rollover).toHaveCount(0);
+        await expect(button('模擬重播')).toBeVisible();
+        await button('模擬重播').click();
+        await expect(button('圖上買進')).toBeDisabled();
+
+        await month.selectOption('TX-2026-12');
+        await expect(button('模擬重播')).toHaveAttribute('aria-pressed', 'true');
+        await expect(button('圖上買進')).toBeEnabled();
+    }
 });
 
 test('歷史插入維持可見時間，切換隔離舊回應並在跨頁重播補齊 K 線', async ({ page, terminal }) => {
